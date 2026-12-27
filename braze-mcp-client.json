@@ -1,0 +1,9 @@
+{
+  "client_id": "https://k4it00.github.io/narrative-radar/braze-mcp-client.json",
+  "client_name": "Mate Braze Hunt",
+  "redirect_uris": ["http://localhost:8765/callback"],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none",
+  "scope": "mcp:tools mcp:resources mcp:operator"
+}
