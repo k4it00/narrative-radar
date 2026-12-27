@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://bug-bounty-rest.k8s.tools-001.d-use-1.braze-dev.com; base-uri 'none'; form-action 'none'">
+<title>Braze cell 4 harness (own canaries only)</title>
+<style>body{font-family:system-ui;margin:2rem;max-width:44rem}button{margin:.25rem;padding:.6rem 1rem}pre{background:#111;color:#eee;padding:1rem;white-space:pre-wrap}</style>
+</head><body>
+<h1>Braze cell 4 — API-key workspace binding</h1>
+<p>Keys are captured from a paste event into JS closure memory only. They are never written to the DOM, storage, URL, console, or any server except as the Authorization header to the Braze staging REST host. Output is status + canary-presence booleans only; response bodies are discarded.</p>
+<p>Sequence: create least-scope key in workspace A, copy it, click <b>Arm A</b>, paste (Ctrl+V). Repeat for B. Click <b>Run cross reads</b>. Then delete both keys in the dashboard tab, return here, click <b>Replay after revoke</b>, then <b>Wipe</b>.</p>
+<button id="armA">Arm A — then paste</button>
+<button id="armB">Arm B — then paste</button>
+<button id="run">Run cross reads</button>
+<button id="replay">Replay after revoke</button>
+<button id="wipe">Wipe keys</button>
+<pre id="out">ready</pre>
+<script>
+"use strict";
+const BASE = "https://bug-bounty-rest.k8s.tools-001.d-use-1.braze-dev.com";
+const A_ID = "c6d9e33b-281d-4492-932c-5de3973a4f0e";
+const B_ID = "6033d754-9720-41d1-8539-5d5fef550528";
+const keys = { A: null, B: null };
+let armed = null;
+const out = document.getElementById("out");
+const log = (line) => { out.textContent += "\n" + line; };
+function summarise(status, text) {
+  let count = null, topKeys = [];
+  try { const j = JSON.parse(text); if (Array.isArray(j.campaigns)) count = j.campaigns.length;
+        if (j && typeof j === "object") topKeys = Object.keys(j).slice(0, 20); } catch (e) { /* body discarded */ }
+  return { status, containsA: text.includes(A_ID) || text.includes("CANARY-BRAZE-A-20261227"),
+           containsB: text.includes(B_ID) || text.includes("CANARY-BRAZE-B-20261227"), count,
+           bodyLen: text.length, topKeys };
+}
+async function probe(label, key, path) {
+  try {
+    const r = await fetch(BASE + path, { method: "GET", credentials: "omit", redirect: "error",
+      headers: { "Authorization": "Bearer " + key, "X-Bug-Bounty": "HackerOne-k4it00", "Accept": "application/json" } });
+    const s = summarise(r.status, await r.text());
+    log(label + " " + path.split("?")[0] + " -> " + JSON.stringify(s));
+    return s;
+  } catch (e) { log(label + " " + path.split("?")[0] + " -> fetch-error " + e.name); return null; }
+}
+document.addEventListener("paste", (ev) => {
+  if (!armed) return;
+  ev.preventDefault();
+  const v = (ev.clipboardData.getData("text") || "").trim();
+  if (v.length < 10) { log(armed + " paste rejected: too short"); armed = null; return; }
+  keys[armed] = v; log(armed + " key loaded (value not shown)"); armed = null;
+});
+document.getElementById("armA").onclick = () => { armed = "A"; log("armed A: paste now"); };
+document.getElementById("armB").onclick = () => { armed = "B"; log("armed B: paste now"); };
+document.getElementById("run").onclick = async () => {
+  if (!keys.A || !keys.B) { log("run refused: both keys required"); return; }
+  await probe("A-key", keys.A, "/campaigns/list");
+  await probe("A-key own-details", keys.A, "/campaigns/details?campaign_id=" + A_ID);
+  await probe("A-key CROSS B-details", keys.A, "/campaigns/details?campaign_id=" + B_ID);
+  await probe("B-key", keys.B, "/campaigns/list");
+  await probe("B-key own-details", keys.B, "/campaigns/details?campaign_id=" + B_ID);
+  await probe("B-key CROSS A-details", keys.B, "/campaigns/details?campaign_id=" + A_ID);
+  log("cross reads done — delete both keys in dashboard, then Replay");
+};
+document.getElementById("replay").onclick = async () => {
+  if (!keys.A || !keys.B) { log("replay refused: keys wiped/not loaded"); return; }
+  await probe("A-key replay", keys.A, "/campaigns/list");
+  await probe("B-key replay", keys.B, "/campaigns/list");
+  log("replay done — Wipe now");
+};
+document.getElementById("wipe").onclick = () => { keys.A = null; keys.B = null; armed = null; log("keys wiped from closure"); };
+window.__cell4 = { summarise };
+</script></body></html>
